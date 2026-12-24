@@ -5,6 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>OpenRouter 模型价格比较</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23111118'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%237c6fff'/%3E%3C/svg%3E">
   <link
     href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=JetBrains+Mono:wght@300;400;500&display=swap"
     rel="stylesheet">
@@ -1215,6 +1216,7 @@
       const controls = document.getElementById('topNControls');
       if (controls) controls.style.display = mode === 'topN' ? 'block' : 'none';
       renderChart();
+      renderCompareChart();
     }
 
     function updateTopN(val) {
@@ -1377,22 +1379,28 @@
         return;
       }
 
-      const barW = 28, gap = 6, leftPad = 60, topPad = 20, rightPad = 20;
+      const barW = 28, gap = 6, topPad = 20, rightPad = 20;
 
-      // --- Dynamic bottomPad: measure all label texts first ---
+      // --- Dynamic leftPad & bottomPad: measure all label texts first ---
       const ctx = canvas.getContext('2d');
       ctx.font = '11px JetBrains Mono';
       const labelAngle = Math.PI / 3;  // 60 degrees
       const sinA = Math.sin(labelAngle);
+      const cosA = Math.cos(labelAngle);
 
       // Pre-compute short names for all items
       const shortNames = allDisplay.map(m => m.name.replace(/^[^:]+:\s*/, '').substring(0, 30));
 
-      // Measure the max text width to determine required bottomPad
+      // Measure the max text width to determine required bottomPad & leftPad
       let maxTextW = 0;
-      shortNames.forEach(name => {
+      let leftPad = 66;
+      shortNames.forEach((name, i) => {
         const w = ctx.measureText(name).width;
         if (w > maxTextW) maxTextW = w;
+        if (i < 5) {
+          const neededLeft = Math.ceil(w * cosA - (i * (barW + gap) + barW / 2)) + 12;
+          if (neededLeft > leftPad) leftPad = neededLeft;
+        }
       });
       // Rotated label vertical extent = textWidth * sin(angle), plus a small margin
       const bottomPad = Math.ceil(maxTextW * sinA) + 20;
@@ -1662,9 +1670,13 @@
     function moveTooltip(e) {
       const tt = document.getElementById('tooltip');
       const rect = tt.getBoundingClientRect();
-      let x = e.clientX + 16, y = e.clientY - 10;
+      let x = e.clientX + 16;
+      let y = e.clientY + 14;
       if (x + rect.width + 10 > window.innerWidth) x = Math.max(10, e.clientX - rect.width - 16);
-      if (y + rect.height + 10 > window.innerHeight) y = Math.max(10, window.innerHeight - rect.height - 10);
+      if (y + rect.height + 10 > window.innerHeight) {
+        // 靠近底部时优先翻转到鼠标上方，避免遮挡当前悬停的模型行
+        y = e.clientY - rect.height - 14;
+      }
       if (y < 10) y = 10;
       tt.style.left = x + 'px';
       tt.style.top = y + 'px';
@@ -1739,19 +1751,32 @@
       const textColor = isDark ? '#a0a0c0' : '#555570';
       ctx.clearRect(0, 0, W, H);
 
-      const leftPad = 70, rightPad = 20, topPad = 20;
+      const rightPad = 20, topPad = 20;
 
-      // --- Dynamic bottomPad for compare chart labels ---
+      // --- Dynamic leftPad & bottomPad for rotated compare chart labels ---
       ctx.font = '11px JetBrains Mono';
       const cmpLabelAngle = Math.PI / 4; // 45 degrees
       const cmpSinA = Math.sin(cmpLabelAngle);
+      const cmpCosA = Math.cos(cmpLabelAngle);
       const cmpShortNames = compareModels.map(m => m.name.replace(/^[^:]+:\s*/, '').substring(0, 30));
       let cmpMaxTextW = 0;
-      cmpShortNames.forEach(name => {
+      const cmpWidths = cmpShortNames.map(name => {
         const w = ctx.measureText(name).width;
         if (w > cmpMaxTextW) cmpMaxTextW = w;
+        return w;
       });
-      const bottomPad = Math.ceil(cmpMaxTextW * cmpSinA) + 16;
+      const bottomPad = Math.ceil(cmpMaxTextW * cmpSinA) + 18;
+
+      let leftPad = 76;
+      const initGroupW = (W - leftPad - rightPad) / compareModels.length;
+      let minLabelX = leftPad;
+      cmpWidths.forEach((w, i) => {
+        const lx = leftPad + (i + 0.5) * initGroupW - w * cmpCosA;
+        if (lx < minLabelX) minLabelX = lx;
+      });
+      if (minLabelX < 10) {
+        leftPad = Math.min(Math.floor(W * 0.35), leftPad + Math.ceil(10 - minLabelX));
+      }
 
       const plotW = W - leftPad - rightPad;
       const minPlotH = 160;
@@ -1770,53 +1795,30 @@
       const allVals = vals.flat().filter(v => v > 0);
       const maxV = allVals.length ? Math.max(...allVals) : 1;
 
+      const useLog = scaleMode === 'log';
+      const logOffset = 0.001;
+      const logMin = Math.log10(logOffset);
+      const logMax = Math.log10(maxV + logOffset);
+      const logRange = logMax - logMin || 1;
+
+      function cmpScaleY(v) {
+        if (useLog && v > 0) {
+          return plotH - ((Math.log10(v + logOffset) - logMin) / logRange) * plotH;
+        }
+        return v > 0 ? plotH - (v / maxV) * plotH : plotH;
+      }
+
       // Grid
       ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.08)';
       for (let i = 0; i <= 4; i++) {
-        const y = topPad + plotH * (1 - i / 4);
+        const frac = i / 4;
+        const y = topPad + plotH * (1 - frac);
         ctx.beginPath(); ctx.moveTo(leftPad, y); ctx.lineTo(W - rightPad, y); ctx.stroke();
         ctx.font = '11px JetBrains Mono'; ctx.fillStyle = textColor; ctx.textAlign = 'right';
-        const v = maxV * i / 4;
-        ctx.fillText((currency === 'CNY' ? '¥' : '$') + v.toFixed(v < 0.01 ? 4 : 2), leftPad - 6, y + 3);
-      }
-
-      // Reference lines (from reference model)
-      const cmpRefModel = allModels.find(m => m.id === refModelId);
-      if (cmpRefModel && !isFree(cmpRefModel)) {
-        const refInput = priceNum(cmpRefModel.pricing.prompt);
-        const refOutput = priceNum(cmpRefModel.pricing.completion);
-        ctx.lineWidth = 2;
-        ctx.setLineDash([4, 2]);
-
-        if (refInput > 0 && refInput <= maxV) {
-          const iy = topPad + plotH - (refInput / maxV) * plotH;
-          ctx.beginPath();
-          ctx.moveTo(leftPad, iy);
-          ctx.lineTo(W - rightPad, iy);
-          ctx.strokeStyle = 'rgba(124,111,255,0.9)';
-          ctx.stroke();
-          // Label
-          ctx.font = '10px JetBrains Mono';
-          ctx.fillStyle = 'rgba(124,111,255,0.9)';
-          ctx.textAlign = 'left';
-          ctx.fillText('参考-输入', leftPad + 4, iy - 4);
-        }
-
-        if (refOutput > 0 && refOutput <= maxV) {
-          const oy = topPad + plotH - (refOutput / maxV) * plotH;
-          ctx.beginPath();
-          ctx.moveTo(leftPad, oy);
-          ctx.lineTo(W - rightPad, oy);
-          ctx.strokeStyle = 'rgba(255,107,157,0.9)';
-          ctx.stroke();
-          // Label
-          ctx.font = '10px JetBrains Mono';
-          ctx.fillStyle = 'rgba(255,107,157,0.9)';
-          ctx.textAlign = 'left';
-          ctx.fillText('参考-输出', leftPad + 4, oy - 4);
-        }
-        ctx.setLineDash([]);
-        ctx.lineWidth = 1;
+        const v = useLog ? (Math.pow(10, logMin + frac * logRange) - logOffset) : (maxV * frac);
+        const sym = currency === 'CNY' ? '¥' : '$';
+        const label = v < 0.001 ? '0' : sym + v.toFixed(v < 0.1 ? 4 : 2);
+        ctx.fillText(label, leftPad - 6, y + 3);
       }
 
       // Bars (grouped)
@@ -1828,15 +1830,21 @@
 
         // Input bar
         const iv = priceNum(m.pricing.prompt);
-        const iH = (iv / maxV) * plotH;
-        ctx.fillStyle = 'rgba(124,111,255,0.8)';
-        ctx.fillRect(cx - barW - 2, topPad + plotH - iH, barW, iH);
+        const iTop = topPad + cmpScaleY(iv);
+        const iH = topPad + plotH - iTop;
+        if (iH > 0) {
+          ctx.fillStyle = 'rgba(124,111,255,0.85)';
+          ctx.fillRect(cx - barW - 2, iTop, barW, iH);
+        }
 
         // Output bar
         const ov = priceNum(m.pricing.completion);
-        const oH = (ov / maxV) * plotH;
-        ctx.fillStyle = 'rgba(255,107,157,0.8)';
-        ctx.fillRect(cx + 2, topPad + plotH - oH, barW, oH);
+        const oTop = topPad + cmpScaleY(ov);
+        const oH = topPad + plotH - oTop;
+        if (oH > 0) {
+          ctx.fillStyle = 'rgba(255,107,157,0.85)';
+          ctx.fillRect(cx + 2, oTop, barW, oH);
+        }
 
         // Label
         ctx.save();
@@ -1848,6 +1856,61 @@
         ctx.fillText(cmpShortNames[i], 0, 0);
         ctx.restore();
       });
+
+      // Reference lines (drawn on top of bars with pill backdrop for clear readability)
+      const cmpRefModel = allModels.find(m => m.id === refModelId);
+      if (cmpRefModel && !isFree(cmpRefModel)) {
+        const refInput = priceNum(cmpRefModel.pricing.prompt);
+        const refOutput = priceNum(cmpRefModel.pricing.completion);
+        const hasIn = refInput > 0 && refInput <= maxV;
+        const hasOut = refOutput > 0 && refOutput <= maxV;
+        const iy = hasIn ? topPad + cmpScaleY(refInput) : null;
+        const oy = hasOut ? topPad + cmpScaleY(refOutput) : null;
+        const labelsTooClose = hasIn && hasOut && Math.abs(iy - oy) < 18;
+        const pillBg = isDark ? 'rgba(17,17,24,0.88)' : 'rgba(255,255,255,0.92)';
+
+        const drawRefLabel = (text, x, lineY, color) => {
+          ctx.font = '10px JetBrains Mono';
+          const tw = ctx.measureText(text).width;
+          const padX = 4;
+          const boxH = 14;
+          const baselineY = Math.max(topPad + boxH, Math.min(lineY - 4, topPad + plotH - 4));
+          ctx.fillStyle = pillBg;
+          ctx.fillRect(x - padX, baselineY - 11, tw + padX * 2, boxH);
+          ctx.fillStyle = color;
+          ctx.textAlign = 'left';
+          ctx.fillText(text, x, baselineY);
+        };
+
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 2]);
+
+        if (hasIn) {
+          ctx.beginPath();
+          ctx.moveTo(leftPad, iy);
+          ctx.lineTo(W - rightPad, iy);
+          ctx.strokeStyle = 'rgba(124,111,255,0.95)';
+          ctx.stroke();
+        }
+
+        if (hasOut) {
+          ctx.beginPath();
+          ctx.moveTo(leftPad, oy);
+          ctx.lineTo(W - rightPad, oy);
+          ctx.strokeStyle = 'rgba(255,107,157,0.95)';
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        ctx.lineWidth = 1;
+
+        if (hasIn) {
+          drawRefLabel('参考-输入', leftPad + 6, iy, isDark ? '#a59bff' : '#5f52e8');
+        }
+        if (hasOut) {
+          const outX = labelsTooClose ? leftPad + 70 : leftPad + 6;
+          drawRefLabel('参考-输出', outX, oy, isDark ? '#ff8bb3' : '#e0487e');
+        }
+      }
     }
 
     window.addEventListener('resize', () => {
