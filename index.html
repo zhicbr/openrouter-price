@@ -412,7 +412,8 @@
     .stats-bar {
       padding: 12px 24px;
       display: flex;
-      gap: 24px;
+      flex-wrap: wrap;
+      gap: 10px 24px;
       border-bottom: 1px solid var(--border);
       background: var(--bg2);
       flex-shrink: 0;
@@ -517,8 +518,8 @@
     }
 
     #lineChart {
+      display: block;
       width: 100%;
-      height: 260px;
     }
 
     /* Model grid */
@@ -609,6 +610,33 @@
       text-overflow: ellipsis;
     }
 
+    .model-flag {
+      font-size: 9px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-weight: 500;
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+
+    .flag-tier {
+      background: rgba(217, 119, 6, 0.14);
+      color: #d97706;
+      border: 1px solid rgba(217, 119, 6, 0.32);
+    }
+
+    .flag-time {
+      background: rgba(6, 182, 212, 0.14);
+      color: #0891b2;
+      border: 1px solid rgba(6, 182, 212, 0.32);
+    }
+
+    .flag-alias {
+      background: var(--glow);
+      color: var(--accent);
+      border: 1px solid rgba(124, 111, 255, 0.28);
+    }
+
     .price-cell {
       font-size: 11px;
       font-family: 'JetBrains Mono', monospace;
@@ -669,7 +697,7 @@
       font-size: 11px;
       line-height: 1.8;
       color: var(--text2);
-      max-width: 280px;
+      max-width: 340px;
       pointer-events: none;
       opacity: 0;
       transition: opacity 0.15s;
@@ -696,6 +724,19 @@
 
     .tooltip-val {
       color: var(--text);
+    }
+
+    .tooltip-section {
+      margin-top: 6px;
+      padding-top: 6px;
+      border-top: 1px dashed var(--border2);
+    }
+
+    .tooltip-section-title {
+      font-size: 10px;
+      font-weight: 600;
+      color: #d97706;
+      margin-bottom: 2px;
     }
 
     .tooltip-desc {
@@ -907,7 +948,7 @@
     let allModels = [];
     let filteredModels = [];
     let compareModels = [];
-    let refModelId = 'deepseek/deepseek-r1';
+    let refModelId = 'deepseek/deepseek-v4.1-flash-1214';
     let currency = 'CNY';
     let cnyRate = 7.1;
     let selectedProviders = new Set();
@@ -919,27 +960,30 @@
     let sortDir = -1;
     let chartInstance = null;
     let lineChartInstance = null;
+    let resizeTimer = null;
 
     // ── Default compare preset ──
-    // 在此处维护默认对比模型列表（填入模型 ID）
+    // 在此处维护默认对比模型列表（填入模型 ID，最多 16 个）
     const DEFAULT_COMPARE_MODELS = [
       // DeepSeek
-      'deepseek/deepseek-r1',
-      'deepseek/deepseek-v3.2',
+      'deepseek/deepseek-v4.1-flash-1214',
+      'deepseek/deepseek-v4-pro-0813',
       // OpenAI
-      'openai/gpt-4o',
-      'openai/gpt-5',
-      'openai/gpt-5.2',
-      'openai/gpt-5.4',
+      'openai/gpt-6.1-terra',
+      'openai/gpt-6.2-sol',
+      'openai/gpt-6.3-astra',
       // Google
-      'google/gemini-3.1-pro-preview',
-      'google/gemini-2.5-pro',
-      'google/gemini-2.5-flash',
-      'google/gemini-3-flash-preview',
+      'google/gemini-helium',
+      'google/gemini-4-neon',
       // Anthropic
-      'anthropic/claude-opus-4.6',
-      'anthropic/claude-sonnet-4.6',
-      'anthropic/claude-haiku-4.5',
+      'anthropic/claude-haiku-5.5',
+      'anthropic/claude-sonnet-5.6',
+      'anthropic/claude-opus-5.6',
+      // 其他主流 / 高性价比代表
+      'minimax/minimax-m4',
+      'qwen/qwen4-max',
+      'moonshotai/kimi-k3.1-pro',
+      'z-ai/glm-5.4',
     ];
 
     function loadDefaultCompare() {
@@ -959,16 +1003,27 @@
       anthropic: '#d97706',
       google: '#4285f4',
       meta: '#1877f2',
+      'meta-llama': '#1877f2',
       mistralai: '#ff6b35',
       deepseek: '#8b5cf6',
       microsoft: '#0078d4',
       amazon: '#ff9900',
       cohere: '#39d353',
-      xai: '#1da1f2',
+      'x-ai': '#1da1f2',
       '01-ai': '#e91e8c',
       qwen: '#1677ff',
       nvidia: '#76b900',
       perplexity: '#20808d',
+      minimax: '#f43f5e',
+      'z-ai': '#06b6d4',
+      moonshotai: '#6366f1',
+      tencent: '#00a4ff',
+      'bytedance-seed': '#38bdf8',
+      xiaomi: '#ff6900',
+      stepfun: '#22c55e',
+      subquadratic: '#ec4899',
+      'prime-intellect': '#eab308',
+      baidu: '#2932e1',
       default: '#9898b0'
     };
 
@@ -976,8 +1031,21 @@
       return PROVIDER_COLORS[provider.toLowerCase()] || PROVIDER_COLORS.default;
     }
 
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function escapeJsStr(str) {
+      return String(str ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    }
+
     function extractProvider(id) {
-      return id.split('/')[0] || 'unknown';
+      return (id.split('/')[0] || 'unknown').replace(/^~/, '');
     }
 
     function isFree(model) {
@@ -1005,6 +1073,28 @@
       return currency === 'CNY' ? n * cnyRate : n;
     }
 
+    // 行业常用 3:1 输入/输出混合价（每百万 tokens）
+    function blendedPriceNum(model) {
+      return (3 * priceNum(model.pricing.prompt) + priceNum(model.pricing.completion)) / 4;
+    }
+
+    function formatBlendedPrice(model) {
+      if (isFree(model)) return 'Free';
+      const blendedPerToken = (3 * parseFloat(model.pricing.prompt || 0) + parseFloat(model.pricing.completion || 0)) / 4;
+      return formatPrice(blendedPerToken);
+    }
+
+    function getPricingOverridesInfo(model) {
+      const overrides = Array.isArray(model.pricing?.overrides) ? model.pricing.overrides : [];
+      const tierOverrides = overrides
+        .filter(o => o && o.min_prompt_tokens != null)
+        .sort((a, b) => a.min_prompt_tokens - b.min_prompt_tokens);
+      const timeOverrides = overrides.filter(o =>
+        o && (o.utc_start != null || o.utc_end != null || (Array.isArray(o.utc_days) && o.utc_days.length > 0))
+      );
+      return { tierOverrides, timeOverrides };
+    }
+
     function formatCtx(n) {
       if (!n) return '-';
       if (n >= 1000000) return (n / 1000000).toFixed(0) + 'M';
@@ -1014,29 +1104,32 @@
 
     function formatK(n) { return n >= 1000 ? (n / 1000).toFixed(0) + 'K' : n; }
 
+    function ensureValidRefModel() {
+      if (allModels.some(m => m.id === refModelId)) return;
+      const fallback = DEFAULT_COMPARE_MODELS.find(id => allModels.some(m => m.id === id))
+        || allModels.find(m => !isFree(m))?.id
+        || allModels[0]?.id
+        || '';
+      refModelId = fallback;
+    }
+
     async function loadRate() {
       try {
         const r = await fetch('https://api.frankfurter.dev/v1/latest?base=USD&symbols=CNY');
         const d = await r.json();
-        cnyRate = d.rates.CNY;
+        if (d?.rates?.CNY) cnyRate = d.rates.CNY;
         document.getElementById('rateDisplay').innerHTML = `USD/CNY <span>${cnyRate.toFixed(4)}</span>`;
       } catch (e) {
         document.getElementById('rateDisplay').innerHTML = `USD/CNY <span>${cnyRate}</span>`;
       }
     }
 
-    async function loadModels() {
-      try {
-        const r = await fetch('https://openrouter.ai/api/v1/models');
-        const d = await r.json();
-        allModels = d.data
-          .map(m => ({ ...m, provider: extractProvider(m.id) }))
-          .filter(m => parseFloat(m.pricing?.prompt || 0) >= 0 && parseFloat(m.pricing?.completion || 0) >= 0);
-        processProviders();
-        applyFilters();
-      } catch (e) {
-        document.getElementById('mainContent').innerHTML = '<div class="loading">加载失败，请刷新重试</div>';
-      }
+    async function fetchModels() {
+      const r = await fetch('https://openrouter.ai/api/v1/models');
+      const d = await r.json();
+      allModels = d.data
+        .map(m => ({ ...m, provider: extractProvider(m.id), isAlias: m.id.startsWith('~') }))
+        .filter(m => parseFloat(m.pricing?.prompt || 0) >= 0 && parseFloat(m.pricing?.completion || 0) >= 0);
     }
 
     function processProviders() {
@@ -1052,10 +1145,10 @@
     function renderProviderList() {
       const el = document.getElementById('providerList');
       el.innerHTML = allProviders.map(p => `
-    <div class="provider-item ${selectedProviders.has(p.name) ? 'active' : ''}" onclick="toggleProvider('${p.name}')">
+    <div class="provider-item ${selectedProviders.has(p.name) ? 'active' : ''}" onclick="toggleProvider('${escapeJsStr(p.name)}')">
       <div class="provider-check">${selectedProviders.has(p.name) ? '✓' : ''}</div>
       <div class="provider-dot" style="background:${getProviderColor(p.name)}"></div>
-      <div class="provider-name">${p.name}</div>
+      <div class="provider-name">${escapeHtml(p.name)}</div>
       <div class="provider-count">${p.count}</div>
     </div>
   `).join('');
@@ -1099,6 +1192,7 @@
         if (sortBy === 'provider') return a.provider.localeCompare(b.provider) * sortDir;
         if (sortBy === 'input') return (priceNum(a.pricing.prompt) - priceNum(b.pricing.prompt)) * sortDir;
         if (sortBy === 'output') return (priceNum(a.pricing.completion) - priceNum(b.pricing.completion)) * sortDir;
+        if (sortBy === 'blended') return (blendedPriceNum(a) - blendedPriceNum(b)) * sortDir;
         if (sortBy === 'context') return ((a.context_length || 0) - (b.context_length || 0)) * sortDir;
         return 0;
       });
@@ -1156,6 +1250,9 @@
       const isDark = !html.hasAttribute('data-theme') || html.getAttribute('data-theme') === 'dark';
       html.setAttribute('data-theme', isDark ? 'light' : 'dark');
       document.getElementById('themeBtn').textContent = isDark ? '☀️' : '🌙';
+      // 主题切换后重绘 Canvas，避免坐标轴文字和网格线停留在旧主题配色
+      renderChart();
+      renderCompareChart();
     }
 
     function renderAll() {
@@ -1171,6 +1268,7 @@
       <span class="sort-label">排序：</span>
       <button class="sort-btn" id="sort_input" onclick="setSort('input')">输入价格 <span class="arrow">↓</span></button>
       <button class="sort-btn" id="sort_output" onclick="setSort('output')">输出价格 <span class="arrow">↓</span></button>
+      <button class="sort-btn" id="sort_blended" onclick="setSort('blended')">混合价(3:1) <span class="arrow">↓</span></button>
       <button class="sort-btn" id="sort_context" onclick="setSort('context')">上下文 <span class="arrow">↓</span></button>
       <button class="sort-btn" id="sort_provider" onclick="setSort('provider')">供应商 <span class="arrow">↑</span></button>
     </div>
@@ -1188,7 +1286,11 @@
     <div class="line-chart-section" id="lineChartSection">
       <div class="line-chart-box">
         <div class="chart-header">
-          <div class="chart-title">比价对比</div>
+          <div class="chart-title">比价对比 <span style="color:var(--text3);font-weight:400;font-size:11px">(每百万 tokens)</span></div>
+          <div class="legend">
+            <div class="legend-item"><div class="legend-dot" style="background:var(--input-color)"></div>输入 Input</div>
+            <div class="legend-item"><div class="legend-dot" style="background:var(--output-color)"></div>输出 Output</div>
+          </div>
         </div>
         <canvas id="lineChart"></canvas>
       </div>
@@ -1242,7 +1344,7 @@
     <div class="stat"><div class="stat-val">${Object.keys(Object.fromEntries(filteredModels.map(m => [m.provider, 1]))).length}</div><div class="stat-label">供应商数</div></div>
     <div class="stat"><div class="stat-val" style="font-size:13px">${sym}${min.toFixed(4)}<span style="font-size:10px;color:var(--text3);margin-left:2px">/1M</span></div><div class="stat-label">最低价</div></div>
     <div class="stat"><div class="stat-val" style="font-size:13px">${sym}${max.toFixed(2)}<span style="font-size:10px;color:var(--text3);margin-left:2px">/1M</span></div><div class="stat-label">最高价</div></div>
-    <div class="stat" style="border-left:1px solid var(--border);padding-left:16px"><div class="stat-val" style="font-size:13px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px;" title="${refName}">${refName}</div><div class="stat-label">当前参考模型</div></div>
+    <div class="stat" style="border-left:1px solid var(--border);padding-left:16px"><div class="stat-val" style="font-size:13px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:200px;" title="${escapeHtml(refName)}">${escapeHtml(refName)}</div><div class="stat-label">当前参考模型</div></div>
     <div class="stat"><div class="stat-val" style="font-size:13px;color:var(--input-color)">${refInputPrice}<span style="font-size:10px;color:var(--text3);margin-left:2px">/1M</span></div><div class="stat-label">参考·输入</div></div>
     <div class="stat"><div class="stat-val" style="font-size:13px;color:var(--output-color)">${refOutputPrice}<span style="font-size:10px;color:var(--text3);margin-left:2px">/1M</span></div><div class="stat-label">参考·输出</div></div>
   `;
@@ -1282,7 +1384,6 @@
       ctx.font = '11px JetBrains Mono';
       const labelAngle = Math.PI / 3;  // 60 degrees
       const sinA = Math.sin(labelAngle);
-      const cosA = Math.cos(labelAngle);
 
       // Pre-compute short names for all items
       const shortNames = allDisplay.map(m => m.name.replace(/^[^:]+:\s*/, '').substring(0, 30));
@@ -1317,15 +1418,18 @@
 
       // Compute value range
       const vals = models.map(m => Math.max(priceNum(m.pricing.prompt), priceNum(m.pricing.completion)));
-      const maxVal = vals.length ? Math.max(...vals) : 1;
+      const rawMax = vals.length ? Math.max(...vals) : 0;
+      const maxVal = rawMax > 0 ? rawMax : 1;
+
+      const logOffset = 0.001;
+      const logMin = Math.log10(logOffset);
+      const logMax = Math.log10(maxVal + logOffset);
+      const logRange = logMax - logMin || 1;
 
       // Scale function
       function scaleY(val) {
         if (scaleMode === 'log' && val > 0) {
-          const logMax = Math.log10(maxVal + 1);
-          const logMin = Math.log10(0.001);
-          const range = logMax - logMin;
-          return plotH - ((Math.log10(val + 0.001) - logMin) / range) * plotH;
+          return plotH - ((Math.log10(val + logOffset) - logMin) / logRange) * plotH;
         }
         return val > 0 ? plotH - (val / maxVal) * plotH : plotH;
       }
@@ -1340,22 +1444,18 @@
         const frac = i / gridCount;
         let gridVal;
         if (scaleMode === 'log') {
-          const logMax = Math.log10(maxVal + 1);
-          const logMin = Math.log10(0.001);
-          gridVal = Math.pow(10, logMin + frac * (logMax - logMin)) - 0.001;
+          gridVal = Math.pow(10, logMin + frac * logRange) - logOffset;
         } else {
           gridVal = maxVal * frac;
         }
-        const y = topPad + plotH - (scaleMode === 'log' ? (frac * plotH) : (gridVal / maxVal) * plotH);
+        const y = topPad + plotH - frac * plotH;
         ctx.strokeStyle = gridColor;
         ctx.lineWidth = 1;
         // 使用实线而不是虚线，提高清晰度
-        // ctx.setLineDash([3,3]);
         ctx.beginPath();
         ctx.moveTo(leftPad, y);
         ctx.lineTo(totalW - rightPad, y);
         ctx.stroke();
-        // ctx.setLineDash([]);
 
         const sym = currency === 'CNY' ? '¥' : '$';
         const label = gridVal < 0.001 ? '0' : sym + gridVal.toFixed(gridVal < 0.1 ? 4 : 2);
@@ -1446,30 +1546,51 @@
       const container = document.getElementById('modelRows');
       if (!container) return;
 
+      if (!filteredModels.length) {
+        container.innerHTML = '<div class="no-results">没有匹配的模型，请调整搜索词或供应商筛选</div>';
+        return;
+      }
+
       container.innerHTML = filteredModels.map((m, idx) => {
         const free = isFree(m);
         const inCompare = compareModels.some(c => c.id === m.id);
         const ip = free ? 'Free' : formatPrice(m.pricing.prompt);
         const op = free ? 'Free' : formatPrice(m.pricing.completion);
-        const cr = formatPrice(m.pricing.input_cache_read);
+        const hasCacheRead = m.pricing.input_cache_read != null && parseFloat(m.pricing.input_cache_read) > 0;
+        const cr = hasCacheRead ? formatPrice(m.pricing.input_cache_read) : '-';
         const pColor = getProviderColor(m.provider);
+        const { tierOverrides, timeOverrides } = getPricingOverridesInfo(m);
+        const safeIdJs = escapeJsStr(m.id);
+
+        const flags = [];
+        if (m.isAlias) {
+          flags.push('<span class="model-flag flag-alias" title="自动追踪最新版本别名 (~)">latest</span>');
+        }
+        if (tierOverrides.length) {
+          const firstThreshold = formatCtx(tierOverrides[0].min_prompt_tokens);
+          flags.push(`<span class="model-flag flag-tier" title="长上下文阶梯涨价（>${firstThreshold} 起），悬停查看详情">↑${firstThreshold}</span>`);
+        }
+        if (timeOverrides.length) {
+          flags.push('<span class="model-flag flag-time" title="包含分时段浮动计价，悬停查看详情">分时价</span>');
+        }
 
         return `<div class="model-row ${free ? 'free-model' : ''} ${inCompare ? 'selected' : ''}"
       style="animation-delay:${Math.min(idx * 10, 300)}ms"
-      onmouseenter="showTooltip(event,'${m.id}')"
+      onmouseenter="showTooltip(event,'${safeIdJs}')"
       onmouseleave="hideTooltip()"
-      onclick="toggleRow(event,'${m.id}')">
+      onclick="toggleRow(event,'${safeIdJs}')">
       <div class="model-name-cell">
-        <div class="model-provider-badge" style="background:${pColor}22;color:${pColor}">${m.provider}</div>
-        <div class="model-name" title="${m.name}">${m.name}</div>
+        <div class="model-provider-badge" style="background:${pColor}22;color:${pColor}">${escapeHtml(m.provider)}</div>
+        <div class="model-name" title="${escapeHtml(m.name)}">${escapeHtml(m.name)}</div>
+        ${flags.join('')}
       </div>
       <div class="price-cell ${free ? 'price-free' : 'price-input'}">${ip}</div>
       <div class="price-cell ${free ? 'price-free' : 'price-output'}">${op}</div>
-      <div class="price-cell" style="color:var(--text3)">${cr === 'Free' ? '-' : cr}</div>
+      <div class="price-cell" style="color:var(--text3)">${cr}</div>
       <div class="context-cell">${formatCtx(m.context_length)}</div>
       <div style="text-align:right;display:flex;gap:4px;justify-content:flex-end">
-        <button class="compare-btn" style="padding:4px 8px;font-size:11px;${refModelId === m.id ? 'background:var(--accent);color:white;border-color:var(--accent);' : ''}" onclick="setReferenceModel(event,'${m.id}')">${refModelId === m.id ? '★ 参考中' : '设为参考'}</button>
-        <button class="compare-btn ${inCompare ? 'added' : ''}" style="padding:4px 8px;font-size:11px" onclick="addToCompare(event,'${m.id}')">${inCompare ? '✓ 已比较' : '+ 比较'}</button>
+        <button class="compare-btn" style="padding:4px 8px;font-size:11px;${refModelId === m.id ? 'background:var(--accent);color:white;border-color:var(--accent);' : ''}" onclick="setReferenceModel(event,'${safeIdJs}')">${refModelId === m.id ? '★ 参考中' : '设为参考'}</button>
+        <button class="compare-btn ${inCompare ? 'added' : ''}" style="padding:4px 8px;font-size:11px" onclick="addToCompare(event,'${safeIdJs}')">${inCompare ? '✓ 已比较' : '+ 比较'}</button>
       </div>
     </div>`;
       }).join('');
@@ -1488,17 +1609,50 @@
       if (!m) return;
       const tt = document.getElementById('tooltip');
       const free = isFree(m);
+      const { tierOverrides, timeOverrides } = getPricingOverridesInfo(m);
+
+      let overridesHtml = '';
+      if (tierOverrides.length) {
+        const rows = tierOverrides.map(o => {
+          const p = o.prompt != null ? formatPrice(o.prompt) : formatPrice(m.pricing.prompt);
+          const c = o.completion != null ? formatPrice(o.completion) : formatPrice(m.pricing.completion);
+          return `<div class="tooltip-row"><span>&gt; ${formatCtx(o.min_prompt_tokens)}</span><span class="tooltip-val">${p} / ${c}</span></div>`;
+        }).join('');
+        overridesHtml += `<div class="tooltip-section"><div class="tooltip-section-title">长上下文阶梯价 (输入/输出)</div>${rows}</div>`;
+      }
+      if (timeOverrides.length) {
+        // 汇总分时段计价区间，避免多条 UTC 规则撑爆提示框
+        const uniquePairs = new Map();
+        timeOverrides.forEach(o => {
+          const pVal = parseFloat(o.prompt ?? m.pricing.prompt ?? 0);
+          const cVal = parseFloat(o.completion ?? m.pricing.completion ?? 0);
+          const key = `${pVal}|${cVal}`;
+          if (!uniquePairs.has(key)) uniquePairs.set(key, { pVal, cVal, prompt: o.prompt ?? m.pricing.prompt, completion: o.completion ?? m.pricing.completion });
+        });
+        const sortedPairs = [...uniquePairs.values()].sort((a, b) => (3 * a.pVal + a.cVal) - (3 * b.pVal + b.cVal));
+        const low = sortedPairs[0];
+        const high = sortedPairs[sortedPairs.length - 1];
+        const timeRows = sortedPairs.length > 1
+          ? `<div class="tooltip-row"><span>谷时/周末</span><span class="tooltip-val" style="color:var(--green)">${formatPrice(low.prompt)} / ${formatPrice(low.completion)}</span></div>
+             <div class="tooltip-row"><span>峰时标准</span><span class="tooltip-val">${formatPrice(high.prompt)} / ${formatPrice(high.completion)}</span></div>`
+          : `<div class="tooltip-row"><span>分时价</span><span class="tooltip-val">${formatPrice(low.prompt)} / ${formatPrice(low.completion)}</span></div>`;
+        overridesHtml += `<div class="tooltip-section"><div class="tooltip-section-title">分时段浮动计价 (UTC)</div>${timeRows}</div>`;
+      }
 
       document.getElementById('ttTitle').textContent = m.name;
-      const sym = currency === 'CNY' ? '¥' : '$';
+      const descText = m.description || '';
+      const shortDesc = descText.substring(0, 120) + (descText.length > 120 ? '...' : '');
       document.getElementById('ttBody').innerHTML = `
+    <div class="tooltip-row"><span>模型 ID</span><span class="tooltip-val" style="font-size:10px;opacity:0.85">${escapeHtml(m.id)}</span></div>
     <div class="tooltip-row"><span>输入</span><span class="tooltip-val" style="color:var(--input-color)">${free ? 'Free' : formatPrice(m.pricing.prompt)}/1M</span></div>
     <div class="tooltip-row"><span>输出</span><span class="tooltip-val" style="color:var(--output-color)">${free ? 'Free' : formatPrice(m.pricing.completion)}/1M</span></div>
+    ${!free ? `<div class="tooltip-row"><span>3:1 混合</span><span class="tooltip-val">${formatBlendedPrice(m)}/1M</span></div>` : ''}
     ${m.pricing.input_cache_read && parseFloat(m.pricing.input_cache_read) > 0 ? `<div class="tooltip-row"><span>缓存读</span><span class="tooltip-val">${formatPrice(m.pricing.input_cache_read)}/1M</span></div>` : ''}
     ${m.pricing.web_search && parseFloat(m.pricing.web_search) > 0 ? `<div class="tooltip-row"><span>联网搜索</span><span class="tooltip-val">${formatPrice(m.pricing.web_search, 1)}/次</span></div>` : ''}
     <div class="tooltip-row"><span>上下文</span><span class="tooltip-val">${formatCtx(m.context_length)}</span></div>
-    <div class="tooltip-row"><span>模态</span><span class="tooltip-val" style="font-size:10px">${m.architecture?.modality || '-'}</span></div>
-    <div class="tooltip-desc">${(m.description || '').substring(0, 120)}${m.description?.length > 120 ? '...' : ''}</div>
+    <div class="tooltip-row"><span>模态</span><span class="tooltip-val" style="font-size:10px">${escapeHtml(m.architecture?.modality || '-')}</span></div>
+    ${overridesHtml}
+    <div class="tooltip-desc">${escapeHtml(shortDesc)}</div>
   `;
 
       tt.classList.add('visible');
@@ -1507,10 +1661,11 @@
 
     function moveTooltip(e) {
       const tt = document.getElementById('tooltip');
-      let x = e.clientX + 16, y = e.clientY - 10;
       const rect = tt.getBoundingClientRect();
-      if (x + 300 > window.innerWidth) x = e.clientX - 300;
-      if (y + rect.height > window.innerHeight) y = window.innerHeight - rect.height - 10;
+      let x = e.clientX + 16, y = e.clientY - 10;
+      if (x + rect.width + 10 > window.innerWidth) x = Math.max(10, e.clientX - rect.width - 16);
+      if (y + rect.height + 10 > window.innerHeight) y = Math.max(10, window.innerHeight - rect.height - 10);
+      if (y < 10) y = 10;
       tt.style.left = x + 'px';
       tt.style.top = y + 'px';
     }
@@ -1555,8 +1710,8 @@
 
       el.innerHTML = compareModels.map(m => `
     <div class="compare-item">
-      <div class="compare-item-name">${m.name}</div>
-      <button class="compare-remove" onclick="addToCompare(event,'${m.id}')">✕</button>
+      <div class="compare-item-name">${escapeHtml(m.name)}</div>
+      <button class="compare-remove" onclick="addToCompare(event,'${escapeJsStr(m.id)}')">✕</button>
     </div>
   `).join('');
     }
@@ -1574,7 +1729,7 @@
       const canvas = document.getElementById('lineChart');
       if (!canvas) return;
 
-      const W = canvas.parentElement.offsetWidth - 40;
+      const W = Math.max((canvas.parentElement?.offsetWidth || 640) - 40, 300);
       const H = 260;
       canvas.width = W;
       canvas.height = H;
@@ -1603,19 +1758,20 @@
       const neededH = topPad + minPlotH + bottomPad;
       const finalH = Math.max(H, neededH);
       canvas.height = finalH;
+      canvas.style.width = W + 'px';
+      canvas.style.height = finalH + 'px';
       const plotH = finalH - topPad - bottomPad;
 
       ctx.clearRect(0, 0, W, finalH);
 
       // Data
-      const metrics = ['Input', 'Output'];
       const metricKeys = ['prompt', 'completion'];
       const vals = compareModels.map(m => metricKeys.map(k => priceNum(m.pricing[k])));
       const allVals = vals.flat().filter(v => v > 0);
       const maxV = allVals.length ? Math.max(...allVals) : 1;
 
       // Grid
-      ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.05)';
+      ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.08)';
       for (let i = 0; i <= 4; i++) {
         const y = topPad + plotH * (1 - i / 4);
         ctx.beginPath(); ctx.moveTo(leftPad, y); ctx.lineTo(W - rightPad, y); ctx.stroke();
@@ -1694,10 +1850,21 @@
       });
     }
 
-    // Init
+    window.addEventListener('resize', () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => renderCompareChart(), 120);
+    });
+
+    // Init: 并行拉取实时汇率与模型目录
     (async () => {
-      await loadRate();
-      await loadModels();
+      try {
+        await Promise.all([loadRate(), fetchModels()]);
+        ensureValidRefModel();
+        processProviders();
+        applyFilters();
+      } catch (e) {
+        document.getElementById('mainContent').innerHTML = '<div class="loading">加载失败，请刷新重试</div>';
+      }
     })();
   </script>
 </body>
